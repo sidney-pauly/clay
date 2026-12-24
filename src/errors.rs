@@ -17,7 +17,11 @@ pub enum ErrorType {
     /// found
     FloatingContainerParentNotFound =
         Clay_ErrorType_CLAY_ERROR_TYPE_FLOATING_CONTAINER_PARENT_NOT_FOUND,
+    /// A percentage size above 1 (percentages are 0..1)
+    PercentageOver1 = Clay_ErrorType_CLAY_ERROR_TYPE_PERCENTAGE_OVER_1,
     InternalError = Clay_ErrorType_CLAY_ERROR_TYPE_INTERNAL_ERROR,
+    /// More elements were opened than closed (or the other way round)
+    UnbalancedOpenClose = Clay_ErrorType_CLAY_ERROR_TYPE_UNBALANCED_OPEN_CLOSE,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -313,8 +313,31 @@ impl Clay {
         }
     }
 
+    /// Clay's default maximum number of elements, see [`Clay::with_capacity`]
+    pub const DEFAULT_MAX_ELEMENT_COUNT: u32 = 8192;
+    /// Clay's default capacity of the measure text cache, see [`Clay::with_capacity`]
+    pub const DEFAULT_MAX_MEASURE_TEXT_CACHE_WORD_COUNT: u32 = 16384;
+
     #[cfg(feature = "std")]
     pub fn new(dimensions: Dimensions) -> Self {
+        Self::with_capacity(dimensions, Self::DEFAULT_MAX_ELEMENT_COUNT, Self::DEFAULT_MAX_MEASURE_TEXT_CACHE_WORD_COUNT)
+    }
+
+    /// Like [`Clay::new`] with room for `max_element_count` elements (the debug
+    /// view adds about one per element) and `max_measure_text_cache_word_count`
+    /// cached words. The memory is allocated for these, so they can't be raised
+    /// later: [`Clay::max_element_count`] on an existing instance overflows it
+    #[cfg(feature = "std")]
+    pub fn with_capacity(dimensions: Dimensions, max_element_count: u32, max_measure_text_cache_word_count: u32) -> Self {
+        unsafe {
+            // Without a current context these set the defaults that the memory
+            // size and the new context are created with (otherwise they'd come
+            // from the current context)
+            Clay_SetCurrentContext(core::ptr::null_mut());
+            Clay_SetMaxElementCount(max_element_count as _);
+            Clay_SetMaxMeasureTextCacheWordCount(max_measure_text_cache_word_count as _);
+        }
+
         let memory_size = Self::required_memory_size();
         let memory = vec![0; memory_size];
         let context;
@@ -477,7 +500,7 @@ impl Clay {
     /// **Use only if you know what you are doing or your getting errors from clay**
     pub fn max_measure_text_cache_word_count(&self, count: u32) {
         unsafe {
-            Clay_SetMaxElementCount(count as _);
+            Clay_SetMaxMeasureTextCacheWordCount(count as _);
         }
     }
 

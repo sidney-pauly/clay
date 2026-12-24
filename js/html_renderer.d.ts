@@ -34,6 +34,8 @@ export interface ClipConfig {
 }
 interface RenderCommandBase {
     id: number;
+    /** Unique per command and stable across frames (id, command type and occurrence) */
+    key: number;
     z_index: number;
     bounding_box: BoundingBox;
     changes: ChangeFlags;
@@ -79,7 +81,8 @@ export interface Font {
     fontStyleMod: (e: HTMLElement, c: RgbaString, f: TextFormat) => void;
 }
 export declare abstract class HTMLRenderer<TImage = {}, TCustom = {}> {
-    elementCache: Map<string, HTMLElement[]>;
+    /** Html element of each render command by its key */
+    elementCache: Map<string, HTMLElement>;
     tmp: HTMLElement;
     root: HTMLElement;
     fonts: Font[];

@@ -45,6 +45,8 @@ export interface ClipConfig {
 
 interface RenderCommandBase {
   id: number;
+  /** Unique per command and stable across frames (id, command type and occurrence) */
+  key: number;
   z_index: number;
   bounding_box: BoundingBox;
   changes: ChangeFlags;
@@ -113,7 +115,8 @@ export interface Font  {
 
 export abstract class HTMLRenderer<TImage = {}, TCustom = {}> {
     
-    elementCache = new Map<string, HTMLElement[]>()
+    /** Html element of each render command by its key */
+    elementCache = new Map<string, HTMLElement>()
 
     tmp: HTMLElement
 
@@ -163,90 +166,54 @@ export abstract class HTMLRenderer<TImage = {}, TCustom = {}> {
 
         const elementCache = this.elementCache;
 
-        for(const id of deleted){
-            
-            const elements = elementCache.get(id);
+        for(const key of deleted){
 
-            if (!elements)
+            const element = elementCache.get(key);
+
+            if (!element)
                 continue;
 
-            for(let e of elements)
-                e.remove()
-
-            elementCache.delete(id)
+            element.remove()
+            elementCache.delete(key)
         }
 
         let scissorStack = [{ nextAllocation: { x: 0, y: 0, bbox_change: false }, element: this.root, nextElementIndex: 0}];
-        let previousId = 0;
-        let multiIndex = 0;
-        let cacheElem: HTMLElement[] | undefined = undefined;
 
         for (const renderCommand of renderCommands) {
 
-            let parentElement = scissorStack[scissorStack.length - 1];
-            let element = null;
-            let isMultiConfigElement = previousId === renderCommand.id;
-
-            if(isMultiConfigElement)
-                multiIndex++
-            else
-                multiIndex = 0
-
-            // Re-use cache element in case off multi config element
-            if(!isMultiConfigElement){
-
-                cacheElem = elementCache.get(renderCommand.id.toString());
-
-                if(!cacheElem) {
-                    cacheElem = []
-                    elementCache.set(renderCommand.id.toString(), cacheElem);
-                }
+            // Scissor end only closes the scissor element, it has no element itself
+            if (renderCommand.t === "S_END") {
+                scissorStack.pop();
+                continue;
             }
 
+            let parentElement = scissorStack[scissorStack.length - 1];
+            const key = renderCommand.key.toString();
+            let element = elementCache.get(key);
+
             // Element not in cache yet -> create
-            if (cacheElem!.length <= multiIndex){
-
-                let elementType = 'div';
-                switch (renderCommand.t) {
-                    // case CLAY_RENDER_COMMAND_TYPE_TEXT:
-                    // case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
-                    //     break;
-                    // }
-                    case "IMG": {
-                        elementType = 'IMG'; break;
-                    }
-                    default: break;
-                }
-
-                element = document.createElement(elementType);
+            if (!element) {
+                element = document.createElement(renderCommand.t === "IMG" ? 'IMG' : 'div');
                 element.id = renderCommand.id.toString();
-                
+
                 if (renderCommand.t === "S_START") {
                     element.style.overflow = 'hidden';
                 }
 
-                cacheElem![multiIndex] = element;
-            
-            } else {
-                element = cacheElem![multiIndex];
+                elementCache.set(key, element);
             }
 
-            let orderChange = !isMultiConfigElement && Array.prototype.indexOf.call(parentElement.element.children, element) !== parentElement.nextElementIndex
+            let orderChange = parentElement.element.children[parentElement.nextElementIndex] !== element;
 
             if (orderChange) {
                 if (parentElement.nextElementIndex === 0) {
                     parentElement.element.insertAdjacentElement('afterbegin', element);
                 } else {
-                    let x: ChildNode;
-                    parentElement.element.childNodes[Math.min(parentElement.nextElementIndex - 1, parentElement.element.childNodes.length - 1)].after(element) // .insertAdjacentElement('afterend', element);
+                    parentElement.element.children[parentElement.nextElementIndex - 1].after(element);
                 }
             }
 
-            if (!isMultiConfigElement) {
-                parentElement.nextElementIndex++;
-            }
-
-            previousId = renderCommand.id;
+            parentElement.nextElementIndex++;
 
             let parent_change = parentElement.nextAllocation.bbox_change ?? false;
 
@@ -276,10 +243,6 @@ export abstract class HTMLRenderer<TImage = {}, TCustom = {}> {
             switch(renderCommand.t){
                 case ("S_START"): {
                     scissorStack.push({ nextAllocation: { x: renderCommand.bounding_box.x, y: renderCommand.bounding_box.y, bbox_change: bbox_change }, element, nextElementIndex: 0 });
-                    break;
-                }
-                case ("S_END"): {
-                    scissorStack.splice(scissorStack.length - 1, 1);
                     break;
                 }
             }
@@ -359,21 +322,12 @@ export abstract class HTMLRenderer<TImage = {}, TCustom = {}> {
                     break;
                 }
                 case ("S_START"): {
-                    let config = renderCommand.config;
-                    
-                    if (config.horizontal) {
-                        element.style.overflowX = 'scroll';
-                        element.style.pointerEvents = 'auto';
-                    }
-                    if (config.vertical) {
-                        element.style.overflowY = 'scroll';
-                        element.style.pointerEvents = 'auto';
-                    }   
+                    // Only clips (overflow: hidden is set on creation). Scrolling is done by
+                    // clay (Clay_UpdateScrollContainers + childOffset), native scrolling
+                    // would move the content without clay knowing: culled elements would
+                    // be missing and pointer positions would be off
                     break;
                 }
-                
-                case "S_END":
-                    break;
 
                 case ("IMG"): {
 

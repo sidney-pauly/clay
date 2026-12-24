@@ -194,6 +194,7 @@ pub fn clip_to_js(clip: Clip) -> Result<Object, JsValue> {
 }
 
 static ID_STR: LazyLock<JsValue> = LazyLock::new(|| JsValue::from_str("id"));
+static KEY_STR: LazyLock<JsValue> = LazyLock::new(|| JsValue::from_str("key"));
 static Z_INDEX_STR: LazyLock<JsValue> = LazyLock::new(|| JsValue::from_str("z_index"));
 static CHANGES_STR: LazyLock<JsValue> = LazyLock::new(|| JsValue::from_str("changes"));
 static BBOX_STR: LazyLock<JsValue> = LazyLock::new(|| JsValue::from_str("bounding_box"));
@@ -212,6 +213,7 @@ static CUSTOM_STR: LazyLock<JsValue> = LazyLock::new(|| JsValue::from_str("CUSTO
 
 pub fn render_command_to_js<'a, TImageData, TCustomData>(
     cmd: RenderCommand<'a, TImageData, TCustomData>,
+    key: u64,
     changes: [bool; 3],
     itoa_buf: &mut itoa::Buffer,
     zmij_buf: &mut zmij::Buffer,
@@ -223,6 +225,7 @@ where
     let res = Object::new();
 
     Reflect::set(&res, &ID_STR, &JsValue::from_f64(cmd.id as f64))?;
+    Reflect::set(&res, &KEY_STR, &JsValue::from_f64(key as f64))?;
 
     Reflect::set(&res, &Z_INDEX_STR, &JsValue::from_f64(cmd.z_index as f64))?;
 
@@ -310,18 +313,14 @@ where
         unused_keys.insert(k.to_owned());
     }
 
-    let mut previous_id: u32 = 0;
-    let mut multi_index: u32 = 0;
+    // How often each (id, command type) occurred so far this frame
+    let mut occurrences: HashMap<(u32, u8), u16> = HashMap::new();
 
     for command in render_commands {
-        if command.id == previous_id {
-            multi_index += 1;
-        } else {
-            multi_index = 0;
-        }
-        previous_id = command.id;
-
-        let id: u64 = ((command.id as u64) << 32) ^ (multi_index as u64);
+        let command_type = command_type_index(&command.config);
+        let occurrence = occurrences.entry((command.id, command_type)).or_insert(0);
+        let id = command_key(command.id, command_type, *occurrence);
+        *occurrence = occurrence.wrapping_add(1);
 
         unused_keys.remove(&id);
 
@@ -351,6 +350,7 @@ where
         arr.push(
             &render_command_to_js(
                 command,
+                id,
                 [pos_change, size_change, data_change],
                 &mut itoa_buf,
                 &mut zmij_buf,
@@ -359,14 +359,37 @@ where
         );
     }
 
-    let del_arr = Array::new_with_length(unused_keys.len() as u32);
+    // Pushed to, so it starts empty (with a length it would start with empty slots)
+    let del_arr = Array::new();
 
     for k in unused_keys {
-        let removed = cmd_cache.remove(&k).unwrap();
-        del_arr.push(&JsValue::from_f64(removed.id as f64));
+        cmd_cache.remove(&k);
+        del_arr.push(&JsValue::from_f64(k as f64));
     }
 
     return (arr, del_arr);
+}
+
+/// Index of the type of a render command, part of its key
+fn command_type_index<'a, TImageData, TCustomData>(config: &RenderCommandConfig<'a, TImageData, TCustomData>) -> u8 {
+    match config {
+        RenderCommandConfig::None() => 0,
+        RenderCommandConfig::Rectangle(_) => 1,
+        RenderCommandConfig::Border(_) => 2,
+        RenderCommandConfig::Text(_) => 3,
+        RenderCommandConfig::Image(_) => 4,
+        RenderCommandConfig::ScissorStart(_) => 5,
+        RenderCommandConfig::ScissorEnd() => 6,
+        RenderCommandConfig::Custom(_) => 7,
+    }
+}
+
+/// Key of a render command, stable across frames: an element can emit several
+/// commands with its id (e.g. scissor start and background rectangle), each
+/// gets its own key so they are cached, diffed and deleted separately.
+/// Fits in the 53 bits a JS number represents exactly (32 + 4 + 16)
+fn command_key(id: u32, command_type: u8, occurrence: u16) -> u64 {
+    ((id as u64) << 20) | ((command_type as u64) << 16) | occurrence as u64
 }
 
 pub struct CommandState {

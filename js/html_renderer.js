@@ -5,6 +5,7 @@ var HTMLRenderer = /** @class */ (function () {
      * @param {*} tempElement Html element used to set text on to measure it
      */
     function HTMLRenderer(root, tempElement, canvasContext, fonts) {
+        /** Html element of each render command by its key */
         this.elementCache = new Map();
         this.root = root;
         this.tmp = tempElement;
@@ -31,75 +32,43 @@ var HTMLRenderer = /** @class */ (function () {
         var _a, _b, _c;
         var elementCache = this.elementCache;
         for (var _i = 0, deleted_1 = deleted; _i < deleted_1.length; _i++) {
-            var id = deleted_1[_i];
-            var elements = elementCache.get(id);
-            if (!elements)
+            var key = deleted_1[_i];
+            var element = elementCache.get(key);
+            if (!element)
                 continue;
-            for (var _d = 0, elements_1 = elements; _d < elements_1.length; _d++) {
-                var e = elements_1[_d];
-                e.remove();
-            }
-            elementCache.delete(id);
+            element.remove();
+            elementCache.delete(key);
         }
         var scissorStack = [{ nextAllocation: { x: 0, y: 0, bbox_change: false }, element: this.root, nextElementIndex: 0 }];
-        var previousId = 0;
-        var multiIndex = 0;
-        var cacheElem = undefined;
-        for (var _e = 0, renderCommands_1 = renderCommands; _e < renderCommands_1.length; _e++) {
-            var renderCommand = renderCommands_1[_e];
-            var parentElement = scissorStack[scissorStack.length - 1];
-            var element = null;
-            var isMultiConfigElement = previousId === renderCommand.id;
-            if (isMultiConfigElement)
-                multiIndex++;
-            else
-                multiIndex = 0;
-            // Re-use cache element in case off multi config element
-            if (!isMultiConfigElement) {
-                cacheElem = elementCache.get(renderCommand.id.toString());
-                if (!cacheElem) {
-                    cacheElem = [];
-                    elementCache.set(renderCommand.id.toString(), cacheElem);
-                }
+        for (var _d = 0, renderCommands_1 = renderCommands; _d < renderCommands_1.length; _d++) {
+            var renderCommand = renderCommands_1[_d];
+            // Scissor end only closes the scissor element, it has no element itself
+            if (renderCommand.t === "S_END") {
+                scissorStack.pop();
+                continue;
             }
+            var parentElement = scissorStack[scissorStack.length - 1];
+            var key = renderCommand.key.toString();
+            var element = elementCache.get(key);
             // Element not in cache yet -> create
-            if (cacheElem.length <= multiIndex) {
-                var elementType = 'div';
-                switch (renderCommand.t) {
-                    // case CLAY_RENDER_COMMAND_TYPE_TEXT:
-                    // case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
-                    //     break;
-                    // }
-                    case "IMG": {
-                        elementType = 'IMG';
-                        break;
-                    }
-                    default: break;
-                }
-                element = document.createElement(elementType);
+            if (!element) {
+                element = document.createElement(renderCommand.t === "IMG" ? 'IMG' : 'div');
                 element.id = renderCommand.id.toString();
                 if (renderCommand.t === "S_START") {
                     element.style.overflow = 'hidden';
                 }
-                cacheElem[multiIndex] = element;
+                elementCache.set(key, element);
             }
-            else {
-                element = cacheElem[multiIndex];
-            }
-            var orderChange = !isMultiConfigElement && Array.prototype.indexOf.call(parentElement.element.children, element) !== parentElement.nextElementIndex;
+            var orderChange = parentElement.element.children[parentElement.nextElementIndex] !== element;
             if (orderChange) {
                 if (parentElement.nextElementIndex === 0) {
                     parentElement.element.insertAdjacentElement('afterbegin', element);
                 }
                 else {
-                    var x = void 0;
-                    parentElement.element.childNodes[Math.min(parentElement.nextElementIndex - 1, parentElement.element.childNodes.length - 1)].after(element); // .insertAdjacentElement('afterend', element);
+                    parentElement.element.children[parentElement.nextElementIndex - 1].after(element);
                 }
             }
-            if (!isMultiConfigElement) {
-                parentElement.nextElementIndex++;
-            }
-            previousId = renderCommand.id;
+            parentElement.nextElementIndex++;
             var parent_change = (_a = parentElement.nextAllocation.bbox_change) !== null && _a !== void 0 ? _a : false;
             var bbox_change = false;
             if (renderCommand.changes[0] > 0 || orderChange || parent_change) {
@@ -119,10 +88,6 @@ var HTMLRenderer = /** @class */ (function () {
             switch (renderCommand.t) {
                 case ("S_START"): {
                     scissorStack.push({ nextAllocation: { x: renderCommand.bounding_box.x, y: renderCommand.bounding_box.y, bbox_change: bbox_change }, element: element, nextElementIndex: 0 });
-                    break;
-                }
-                case ("S_END"): {
-                    scissorStack.splice(scissorStack.length - 1, 1);
                     break;
                 }
             }
@@ -184,19 +149,12 @@ var HTMLRenderer = /** @class */ (function () {
                     break;
                 }
                 case ("S_START"): {
-                    var config_2 = renderCommand.config;
-                    if (config_2.horizontal) {
-                        element.style.overflowX = 'scroll';
-                        element.style.pointerEvents = 'auto';
-                    }
-                    if (config_2.vertical) {
-                        element.style.overflowY = 'scroll';
-                        element.style.pointerEvents = 'auto';
-                    }
+                    // Only clips (overflow: hidden is set on creation). Scrolling is done by
+                    // clay (Clay_UpdateScrollContainers + childOffset), native scrolling
+                    // would move the content without clay knowing: culled elements would
+                    // be missing and pointer positions would be off
                     break;
                 }
-                case "S_END":
-                    break;
                 case ("IMG"): {
                     this.renderImage(renderCommand, element);
                     break;
