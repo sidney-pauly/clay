@@ -331,8 +331,12 @@ where
         let mut data_change = true;
 
         if let Some(old_state) = cmd_cache.get(&id) {
+            // The renderer applies the z index together with the position. An
+            // element can keep its position but change its z index (e.g. moved
+            // from the layout into a floating element at the same place)
             pos_change = old_state.bounding_box.x != command.bounding_box.x
-                || old_state.bounding_box.y != command.bounding_box.y;
+                || old_state.bounding_box.y != command.bounding_box.y
+                || old_state.z_index != command.z_index;
             size_change = old_state.bounding_box.width != command.bounding_box.width
                 || old_state.bounding_box.height != command.bounding_box.height;
             data_change = old_state.data_hash != cur_hash;
@@ -344,6 +348,7 @@ where
                 bounding_box: command.bounding_box.clone(),
                 data_hash: cur_hash,
                 id: command.id,
+                z_index: command.z_index,
             },
         );
 
@@ -396,6 +401,7 @@ pub struct CommandState {
     pub bounding_box: BoundingBox,
     pub data_hash: u64,
     pub id: u32,
+    pub z_index: i16,
 }
 
 pub fn set_measure_text(clay: &mut Clay, measure_text_callback: Function) {
