@@ -1774,6 +1774,32 @@ Clay_LayoutElementHashMapItem *Clay__GetHashMapItem(uint32_t id) {
     return &Clay_LayoutElementHashMapItem_DEFAULT;
 }
 
+// The visible part of a clip element: its bounding box intersected with the bounding boxes of
+// all clip elements it is inside of. A floating element clipped to its parent is otherwise only
+// clipped to the nearest clip element, and e.g. shows outside of a scroll container around it
+Clay_BoundingBox Clay__VisibleClipBoundingBox(uint32_t clipElementId) {
+    Clay_Context* context = Clay_GetCurrentContext();
+    Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(clipElementId);
+    Clay_BoundingBox box = item->boundingBox;
+    // The depth limit only guards against cycles from stale hash map items
+    for (int32_t depth = 0; depth < 64 && item != &Clay_LayoutElementHashMapItem_DEFAULT && item->layoutElement; depth++) {
+        int32_t index = (int32_t)(item->layoutElement - context->layoutElements.internalArray);
+        if (index < 0 || index >= context->layoutElements.length) break;
+        // For a clip element this is the clip element it was opened in, for a floating one the one it is clipped to
+        uint32_t outerId = (uint32_t)Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, index);
+        if (outerId == 0 || outerId == item->elementId.id) break;
+        item = Clay__GetHashMapItem(outerId);
+        if (item == &Clay_LayoutElementHashMapItem_DEFAULT) break;
+        Clay_BoundingBox outer = item->boundingBox;
+        float left = CLAY__MAX(box.x, outer.x);
+        float top = CLAY__MAX(box.y, outer.y);
+        float right = CLAY__MIN(box.x + box.width, outer.x + outer.width);
+        float bottom = CLAY__MIN(box.y + box.height, outer.y + outer.height);
+        box = CLAY__INIT(Clay_BoundingBox) { left, top, CLAY__MAX(right - left, 0), CLAY__MAX(bottom - top, 0) };
+    }
+    return box;
+}
+
 Clay_ElementId Clay__GenerateIdForAnonymousElement(Clay_LayoutElement *openLayoutElement) {
     Clay_Context* context = Clay_GetCurrentContext();
     Clay_LayoutElement *parentElement = Clay_LayoutElementArray_Get(&context->layoutElements, Clay__int32_tArray_GetValue(&context->openLayoutElementStack, context->openLayoutElementStack.length - 2));
@@ -2746,7 +2772,7 @@ void Clay__CalculateFinalLayout(void) {
                     }
                 }
                 Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand) {
-                    .boundingBox = clipHashMapItem->boundingBox,
+                    .boundingBox = Clay__VisibleClipBoundingBox(root->clipElementId),
                     .userData = 0,
                     .id = Clay__HashNumber(rootElement->id, rootElement->childrenOrTextContent.children.length + 10).id, // TODO need a better strategy for managing derived ids
                     .zIndex = root->zIndex,
@@ -3998,12 +4024,11 @@ void Clay_SetPointerState(Clay_Vector2 position, bool isPointerDown) {
             Clay_LayoutElement *currentElement = Clay_LayoutElementArray_Get(&context->layoutElements, Clay__int32_tArray_GetValue(&dfsBuffer, (int)dfsBuffer.length - 1));
             Clay_LayoutElementHashMapItem *mapItem = Clay__GetHashMapItem(currentElement->id); // TODO think of a way around this, maybe the fact that it's essentially a binary tree limits the cost, but the worst case is not great
             int32_t clipElementId = Clay__int32_tArray_GetValue(&context->layoutElementClipElementIds, (int32_t)(currentElement - context->layoutElements.internalArray));
-            Clay_LayoutElementHashMapItem *clipItem = Clay__GetHashMapItem(clipElementId);
             if (mapItem) {
                 Clay_BoundingBox elementBox = mapItem->boundingBox;
                 elementBox.x -= root->pointerOffset.x;
                 elementBox.y -= root->pointerOffset.y;
-                if ((Clay__PointIsInsideRect(position, elementBox)) && (clipElementId == 0 || (Clay__PointIsInsideRect(position, clipItem->boundingBox)) || context->externalScrollHandlingEnabled)) {
+                if ((Clay__PointIsInsideRect(position, elementBox)) && (clipElementId == 0 || (Clay__PointIsInsideRect(position, Clay__VisibleClipBoundingBox((uint32_t)clipElementId))) || context->externalScrollHandlingEnabled)) {
                     if (mapItem->onHoverFunction) {
                         mapItem->onHoverFunction(mapItem->elementId, context->pointerInfo, mapItem->hoverFunctionUserData);
                     }
